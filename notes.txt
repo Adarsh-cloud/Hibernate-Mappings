@@ -1,0 +1,79 @@
+======================================================================
+           SPRING BOOT, JPA & MODELMAPPER REFERENCE SHEET
+======================================================================
+
+1. THE ONE GOLDEN RULE
+----------------------------------------------------------------------
+- DTO + ModelMapper live at the edges (JSON coming in, JSON going out).
+- Inside database operations (PUT, DELETE), work directly with the
+  fetched @Entity. Do NOT convert Entity -> DTO -> Entity.
+
+
+2. THE 4 CRUD RULES
+----------------------------------------------------------------------
+Operation | What to do                                | Use ModelMapper?
+----------|-------------------------------------------|-------------------
+GET       | Fetch @Entity -> convert to DTO -> return | Yes (Entity -> DTO)
+POST      | Convert DTO -> @Entity -> save() -> DTO   | Yes (DTO -> Entity -> DTO)
+PUT       | Fetch @Entity -> update via setters       | No for existing rows
+          | -> save()                                 | (Only if adding a new
+          |                                           | child row that was null)
+DELETE    | Fetch @Entity -> pass directly to         | No
+          | delete(entity)                            |
+
+
+3. WHY PUT USES SETTERS (THE ID RULE)
+----------------------------------------------------------------------
+- Existing object fetched from DB:
+  Already has its database id (e.g., id = 5). Calling setters like
+  setHobby(...) keeps id = 5, so Hibernate runs an UPDATE query.
+
+- New object created by modelMapper.map(...):
+  Has id = null. Hibernate treats it as a brand-new record and runs
+  an INSERT query (creating a duplicate/orphan row).
+
+
+4. THE 3-CASE RULE FOR NESTED OBJECTS (@OneToOne IN PUT)
+----------------------------------------------------------------------
+When updating a parent entity (Instructor) that holds a child object
+(InstructorDetail), use this exact pattern:
+
+InstructorDetail existingDetail = element.getInstructorDetail();
+
+// Case 1: Exists in DB AND sent in JSON -> update in place (keeps id)
+if (existingDetail != null && dto.getInstructorDetail() != null) {
+    existingDetail.setHobby(dto.getInstructorDetail().getHobby());
+    existingDetail.setYoutubeChannel(dto.getInstructorDetail().getYoutubeChannel());
+}
+// Case 2: Does NOT exist in DB AND sent in JSON -> map & attach to parent
+else if (existingDetail == null && dto.getInstructorDetail() != null) {
+    existingDetail = modelMapper.map(dto.getInstructorDetail(), InstructorDetail.class);
+    element.setInstructorDetail(existingDetail);
+}
+// Case 3: Not sent in JSON (null) -> do nothing (avoids NullPointerException)
+
+instructorDAO.save(element);
+
+WATCH OUT: In Case 2, you MUST call element.setInstructorDetail(existingDetail).
+Reassigning only the local variable leaves element unchanged and saves nothing.
+
+
+5. SPRING @CONFIGURATION & @BEAN NAMING RULE
+----------------------------------------------------------------------
+- Spring automatically registers every @Configuration class as a bean
+  using its camelCase class name (e.g., InstructorMapper -> "instructorMapper").
+- NEVER give a @Bean(name = "...") method the exact same name as its
+  @Configuration class, or Spring will fail on startup with a duplicate bean error.
+- Safe convention: End config classes with Config (e.g., ModelMapperConfig)
+  and name the method modelMapper().
+
+
+6. CLEAN CONTROLLER & INJECTION RULES
+----------------------------------------------------------------------
+- Make injected fields `private final` (e.g., private final InstructorDAO instructorDAO;).
+- Skip @Autowired when a class has only one constructor.
+- Skip @Qualifier if your application only defines one ModelMapper bean.
+- Use lowercase package names (com.example.dto instead of com.example.DTO).
+- Remove unused imports (e.g., Transactional, Response).
+- Layering for interviews: Move business logic and @Transactional into a
+  @Service class (Controller -> Service -> Repository).
